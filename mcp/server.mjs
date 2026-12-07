@@ -17,6 +17,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -26,8 +27,15 @@ const DIST_DIR = path.resolve(__dirname, '../dist');
 const PORT = Number(process.env.AI_FLOW_PORT || process.env.MULTICA_STUDIO_PORT || 4319);
 const HOST = process.env.AI_FLOW_HOST || process.env.MULTICA_STUDIO_HOST || '127.0.0.1';
 const PROJECT_DIR = process.env.AI_FLOW_PROJECT_DIR || process.env.MULTICA_PROJECT_DIR || process.cwd();
+const RUNNER_PREF = (process.env.AI_FLOW_RUNNER || 'auto').toLowerCase(); // auto | claude | agy | off
 const STATE_DIR = path.join(PROJECT_DIR, '.ai-flow');
 const STATE_FILE = path.join(STATE_DIR, 'flow-state.json');
+
+/** True when another mcp/server.mjs instance already owns PORT; tool calls proxy to it over HTTP */
+let isBridgeProxy = false;
+
+/** @type {import('node:child_process').ChildProcess | null} */
+let activeRunnerProcess = null;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -161,6 +169,138 @@ function appendLog(entry) {
 }
 
 // ---------------------------------------------------------------------------
+// 1A. Background CLI Agent Runner (spawns Claude Code / Antigravity / custom CLI)
+// ---------------------------------------------------------------------------
+
+function commandExists(cmd) {
+  const checker = process.platform === 'win32' ? 'where' : 'which';
+  const res = spawnSync(checker, [cmd], { stdio: 'ignore', shell: process.platform === 'win32' });
+  return res.status === 0;
+}
+
+function resolveRunnerCommand(prompt) {
+  if (RUNNER_PREF === 'off') return null;
+
+  if (process.env.AI_FLOW_AGENT_CMD) {
+    const raw = process.env.AI_FLOW_AGENT_CMD.replace('{{prompt}}', prompt);
+    return { label: 'Custom CLI', command: raw, args: [], useShell: true };
+  }
+
+  const order =
+    RUNNER_PREF === 'claude'
+      ? ['claude']
+      : RUNNER_PREF === 'agy'
+        ? ['agy']
+        : ['claude', 'agy'];
+
+  for (const bin of order) {
+    if (commandExists(bin)) {
+      if (bin === 'claude') {
+        return {
+          label: 'Claude Code',
+          command: 'claude',
+          args: ['-p', prompt, '--permission-mode', 'bypassPermissions'],
+          useShell: process.platform === 'win32',
+        };
+      }
+      if (bin === 'agy') {
+        return {
+          label: 'Antigravity CLI',
+          command: 'agy',
+          args: ['--prompt', prompt],
+          useShell: process.platform === 'win32',
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function spawnBackgroundAgent(phaseLabel, fullPrompt, onFailureReset) {
+  if (activeRunnerProcess) {
+    appendLog({
+      agent: 'Runner',
+      kind: 'log',
+      text: 'Já existe um agente em execução em background. Aguardando conclusão...',
+    });
+    return;
+  }
+
+  const runner = resolveRunnerCommand(fullPrompt);
+  if (!runner) {
+    appendLog({
+      agent: 'Runner',
+      kind: 'log',
+      text: 'Nenhum CLI (claude / agy) encontrado no PATH. Aguardando agente conectado via chat chamar flow_poll_human_actions.',
+    });
+    return;
+  }
+
+  appendLog({
+    agent: runner.label,
+    kind: 'tool',
+    text: `Disparando ${runner.label} em background (${phaseLabel}) em ${PROJECT_DIR}...`,
+  });
+
+  try {
+    const child = spawn(runner.command, runner.args, {
+      cwd: PROJECT_DIR,
+      env: { ...process.env, AI_FLOW_PORT: String(PORT), AI_FLOW_PROJECT_DIR: PROJECT_DIR },
+      shell: runner.useShell,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    activeRunnerProcess = child;
+
+    const pipeStream = (stream, kind) => {
+      if (!stream) return;
+      const lineReader = readline.createInterface({ input: stream, crlfDelay: Infinity });
+      lineReader.on('line', (line) => {
+        const clean = line.trim();
+        if (!clean) return;
+        appendLog({
+          agent: runner.label,
+          kind,
+          text: clean.length > 260 ? `${clean.slice(0, 260)}...` : clean,
+        });
+      });
+    };
+
+    pipeStream(child.stdout, 'log');
+    pipeStream(child.stderr, 'tool');
+
+    child.on('error', (err) => {
+      activeRunnerProcess = null;
+      appendLog({
+        agent: runner.label,
+        kind: 'log',
+        text: `Erro ao iniciar ${runner.label}: ${err.message}`,
+      });
+      onFailureReset?.();
+    });
+
+    child.on('close', (code) => {
+      activeRunnerProcess = null;
+      appendLog({
+        agent: runner.label,
+        kind: 'log',
+        text: `${runner.label} finalizado (exit code ${code ?? 0}).`,
+      });
+      if (code !== 0) {
+        onFailureReset?.();
+      }
+    });
+  } catch (err) {
+    activeRunnerProcess = null;
+    appendLog({
+      agent: 'Runner',
+      kind: 'log',
+      text: `Falha ao spawnar agente em background: ${err instanceof Error ? err.message : String(err)}`,
+    });
+    onFailureReset?.();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 1. Local HTTP + SSE Bridge (connects the React UI to this MCP Server)
 // ---------------------------------------------------------------------------
 
@@ -228,6 +368,27 @@ function startHttpBridge() {
       return;
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/mcp-tool') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        try {
+          const { name, arguments: toolArgs } = JSON.parse(body || '{}');
+          const result = handleToolCall(name, toolArgs || {});
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) })
+          );
+        }
+      });
+      return;
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/actions') {
       let body = '';
       req.on('data', (chunk) => {
@@ -253,6 +414,23 @@ function startHttpBridge() {
               kind: 'user',
               text: `[Iniciar Planejamento] ${action.prompt || ''}`,
             });
+
+            const agentPrompt = [
+              action.prompt || 'Analise o projeto e planeje a feature.',
+              '',
+              'INSTRUÇÃO OBRIGATÓRIA MCP (ai-flow-studio):',
+              '1. Leia os arquivos de spec do projeto (specs/feature.md, specs/especificacao-tecnica.md, etc.) e a estrutura do código.',
+              '2. Chame a ferramenta MCP `flow_init_plan` do servidor `ai-flow-studio` com featureId, title, specPath, branch, runtime, prompt, requirements[], pillars[], repos[] e nodes[] (incluindo agentic-review e git-push).',
+              '3. Envie logs curtos de progresso via `flow_append_log` enquanto analisa.',
+              '4. Pare após publicar o plano e aguarde aprovação humana.',
+            ].join('\n');
+
+            spawnBackgroundAgent('Planejamento', agentPrompt, () => {
+              if (!flowState) {
+                planningStatus = 'idle';
+                broadcastEvent('planning_status', { planningStatus, activePrompt });
+              }
+            });
           } else if (action.type === 'plan_adjustment') {
             appendLog({
               agent: 'Você',
@@ -272,6 +450,17 @@ function startHttpBridge() {
               kind: 'user',
               text: 'Plano aprovado na UI — agente liberado para iniciar codificação.',
             });
+
+            if (process.env.AI_FLOW_AUTO_EXEC !== '0') {
+              const codePrompt = [
+                'O plano foi aprovado pelo usuário no AI-FLOW-STUDIO!',
+                '1. Chame `flow_get_state` e `flow_poll_human_actions` no MCP `ai-flow-studio` para ler o plano e eventuais ajustes.',
+                '2. Implemente cada etapa em ordem, chamando `flow_update_node` (in_progress -> done com files, fileChanges e tests) e `flow_append_log` em tempo real.',
+                '3. Execute a Revisão Agêntica atualizando `agentic-review`.',
+                '4. Ao final, chame `flow_set_git_release` com os arquivos alterados, diff e mensagem de commit para a branch `develop` e aguarde confirmação humana.',
+              ].join('\n');
+              spawnBackgroundAgent('Codificação', codePrompt);
+            }
           } else if (action.type === 'code_question' || action.type === 'chat_message') {
             appendLog({
               agent: 'Você',
@@ -350,8 +539,13 @@ function startHttpBridge() {
   });
 
   server.on('error', (err) => {
-    // If another MCP instance is already hosting the bridge on this port,
-    // log to stderr (never stdout, which is reserved for MCP stdio JSON-RPC).
+    if (err && err.code === 'EADDRINUSE') {
+      isBridgeProxy = true;
+      process.stderr.write(
+        `[ai-flow-studio-mcp] Port ${PORT} already active — running in Proxy Mode forwarding to http://${HOST}:${PORT}\n`
+      );
+      return;
+    }
     process.stderr.write(`[ai-flow-studio-mcp] Bridge port ${PORT} notice: ${err.message}\n`);
   });
 
@@ -608,7 +802,7 @@ function sendJsonRpc(msg) {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
 }
 
-function handleRpcMessage(msg) {
+async function handleRpcMessage(msg) {
   const { id, method, params } = msg;
 
   // Notifications have no id and expect no response
@@ -644,7 +838,20 @@ function handleRpcMessage(msg) {
     }
 
     if (method === 'tools/call') {
-      const result = handleToolCall(params?.name, params?.arguments || {});
+      let result;
+      if (isBridgeProxy) {
+        const resp = await fetch(`http://${HOST}:${PORT}/api/mcp-tool`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: params?.name,
+            arguments: params?.arguments || {},
+          }),
+        });
+        result = await resp.json();
+      } else {
+        result = handleToolCall(params?.name, params?.arguments || {});
+      }
       sendJsonRpc({
         jsonrpc: '2.0',
         id,
@@ -678,7 +885,7 @@ rl.on('line', (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
   try {
-    handleRpcMessage(JSON.parse(trimmed));
+    void handleRpcMessage(JSON.parse(trimmed));
   } catch (err) {
     process.stderr.write(`[ai-flow-studio-mcp] Invalid JSON-RPC line: ${err}\n`);
   }
