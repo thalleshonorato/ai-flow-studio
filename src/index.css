@@ -1,0 +1,148 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+/* Custom React Flow styling */
+.react-flow__attribution {
+  display: none;
+}
+
+.react-flow__controls {
+  box-shadow: none !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+}
+
+.dark .react-flow__controls-button {
+  background: #18181b !important;
+  border-color: #27272a !important;
+  color: #a1a1aa !important;
+}
+
+.dark .react-flow__controls-button:hover {
+  background: #27272a !important;
+  color: #fafafa !important;
+}
+
+.dark .react-flow__controls-button svg {
+  fill: currentColor !important;
+}
+
+/* Subtle dark-mode scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(113, 113, 122, 0.35) transparent;
+}
+
+/* Official Dracula Syntax Theme (Dark) + Crisp Light counterpart */
+.dracula-code {
+  color: #24292f;
+}
+.dark .dracula-code {
+  color: #f8f8f2;
+}
+
+.dracula-code .token.comment,
+.dracula-code .token.prolog,
+.dracula-code .token.doctype,
+.dracula-code .token.cdata {
+  color: #6a737d;
+  font-style: italic;
+}
+.dark .dracula-code .token.comment,
+.dark .dracula-code .token.prolog,
+.dark .dracula-code .token.doctype,
+.dark .dracula-code .token.cdata {
+  color: #6272a4;
+}
+
+.dracula-code .token.keyword,
+.dracula-code .token.operator,
+.dracula-code .token.tag,
+.dracula-code .token.important {
+  color: #d63384;
+}
+.dark .dracula-code .token.keyword,
+.dark .dracula-code .token.operator,
+.dark .dracula-code .token.tag,
+.dark .dracula-code .token.important {
+  color: #ff79c6;
+}
+
+.dracula-code .token.function,
+.dracula-code .token.method,
+.dracula-code .token.attr-name {
+  color: #198754;
+}
+.dark .dracula-code .token.function,
+.dark .dracula-code .token.method,
+.dark .dracula-code .token.attr-name {
+  color: #50fa7b;
+}
+
+.dracula-code .token.string,
+.dracula-code .token.template-string,
+.dracula-code .token.char,
+.dracula-code .token.attr-value {
+  color: #9a6700;
+}
+.dark .dracula-code .token.string,
+.dark .dracula-code .token.template-string,
+.dark .dracula-code .token.char,
+.dark .dracula-code .token.attr-value {
+  color: #f1fa8c;
+}
+
+.dracula-code .token.class-name,
+.dracula-code .token.builtin,
+.dracula-code .token.decorator,
+.dracula-code .token.property {
+  color: #0284c7;
+}
+.dark .dracula-code .token.class-name,
+.dark .dracula-code .token.builtin,
+.dark .dracula-code .token.decorator,
+.dark .dracula-code .token.property {
+  color: #8be9fd;
+}
+
+.dracula-code .token.number,
+.dracula-code .token.boolean,
+.dracula-code .token.constant,
+.dracula-code .token.symbol {
+  color: #7c3aed;
+}
+.dark .dracula-code .token.number,
+.dark .dracula-code .token.boolean,
+.dark .dracula-code .token.constant,
+.dark .dracula-code .token.symbol {
+  color: #bd93f9;
+}
+
+.dracula-code .token.parameter,
+.dracula-code .token.variable {
+  color: #c2410c;
+}
+.dark .dracula-code .token.parameter,
+.dark .dracula-code .token.variable {
+  color: #ffb86c;
+}
+
+.dracula-code .token.punctuation {
+  color: #57606a;
+}
+.dark .dracula-code .token.punctuation {
+  color: #f8f8f2;
+}
+
+
