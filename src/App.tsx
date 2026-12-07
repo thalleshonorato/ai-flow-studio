@@ -430,6 +430,8 @@ export default function App() {
       <StartActivityView
         specFiles={specFiles}
         waitingForPlan={waitingForPlan}
+        bridgeMode={bridgeMode}
+        consoleEntries={consoleEntries}
         isDark={isDark}
         onToggleDark={() => setIsDark((d) => !d)}
         onStartPlanning={handleStartPlanning}

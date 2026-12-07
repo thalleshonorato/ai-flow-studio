@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
-import { ArrowRight, Loader2, Moon, Sun } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { ArrowRight, CheckCircle2, Loader2, Moon, Radio, Sun, Terminal } from 'lucide-react';
+import type { ConsoleEntry } from '../shared/AgentConsole';
+import type { BridgeMode } from '../../hooks/useFlowBridge';
 
 interface StartActivityViewProps {
   specFiles: string[];
   waitingForPlan: boolean;
+  bridgeMode: BridgeMode;
+  consoleEntries: ConsoleEntry[];
   isDark: boolean;
   onToggleDark: () => void;
   onStartPlanning: (prompt: string) => void;
@@ -22,6 +26,8 @@ function buildDefaultPrompt(specFiles: string[]): string {
 export function StartActivityView({
   specFiles,
   waitingForPlan,
+  bridgeMode,
+  consoleEntries,
   isDark,
   onToggleDark,
   onStartPlanning,
@@ -31,7 +37,7 @@ export function StartActivityView({
   const prompt = customPrompt ?? defaultPrompt;
 
   return (
-    <div className="min-h-screen w-full flex flex-col items-center justify-center px-4 relative bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+    <div className="min-h-screen w-full flex flex-col items-center justify-center px-4 py-8 relative bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
       {/* Minimal Theme Toggle */}
       <button
         type="button"
@@ -76,7 +82,7 @@ export function StartActivityView({
             {waitingForPlan ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Iniciando planejamento...</span>
+                <span>Planejamento em execução...</span>
               </>
             ) : (
               <>
@@ -86,6 +92,51 @@ export function StartActivityView({
             )}
           </button>
         </div>
+
+        {/* Live Execution Console Feedback (appears only after clicking Start) */}
+        <AnimatePresence>
+          {waitingForPlan && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+              className="rounded-2xl border border-indigo-500/35 bg-zinc-950 text-zinc-100 overflow-hidden shadow-xl"
+            >
+              <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2 bg-zinc-900/90">
+                <div className="flex items-center gap-2 text-xs font-mono">
+                  <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                  <span className="font-semibold text-zinc-100">Execução ao vivo</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
+                  <Radio className="w-3 h-3 animate-pulse" />
+                  <span>{bridgeMode === 'live' ? 'MCP Live' : 'Local'}</span>
+                </div>
+              </div>
+
+              <div className="p-3.5 space-y-2 font-mono text-xs max-h-[210px] overflow-y-auto">
+                <div className="flex items-start gap-2 text-emerald-400">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>Prompt enviado para a fila do MCP Bridge.</span>
+                </div>
+                <div className="flex items-start gap-2 text-indigo-300">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 mt-0.5" />
+                  <span>
+                    Aguardando o agente ler <code className="text-indigo-200">flow_poll_human_actions</code> e publicar o plano via <code className="text-indigo-200">flow_init_plan</code>...
+                  </span>
+                </div>
+
+                {consoleEntries.slice(-5).map((entry) => (
+                  <div key={entry.id} className="flex items-start gap-2 text-zinc-300">
+                    <span className="text-zinc-500 shrink-0">[{entry.timestamp}]</span>
+                    <span className="text-cyan-400 shrink-0">{entry.agent}:</span>
+                    <span className="break-words">{entry.text}</span>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </motion.div>
     </div>
   );
