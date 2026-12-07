@@ -249,6 +249,9 @@ function resolveRunnerCommand(prompt) {
         const args = [];
         if (cliSessionId) {
           args.push('--resume', cliSessionId);
+        } else if (flowState) {
+          // Plan was started manually in terminal — attach to the most recent session in PROJECT_DIR
+          args.push('--continue');
         }
         args.push(
           '-p',
