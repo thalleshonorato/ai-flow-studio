@@ -902,7 +902,7 @@ export function MacroWebView({
                 className="pointer-events-auto flex items-center gap-2.5 px-4 py-2 rounded-full border border-emerald-500/40 bg-emerald-500/10 dark:bg-emerald-950/60 backdrop-blur-xl text-xs font-medium text-emerald-700 dark:text-emerald-300 shadow-lg shadow-emerald-500/10 cursor-pointer hover:bg-emerald-500/20 transition-colors max-w-full"
               >
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                <span className="truncate">Commit & Push concluído · PR #482 aberto</span>
+                <span className="truncate">Commit & Push concluído · Entrega finalizada</span>
                 <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
               </motion.button>
             ) : activeNode ? (

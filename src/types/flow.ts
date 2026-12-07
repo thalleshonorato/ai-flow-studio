@@ -78,6 +78,16 @@ export interface FlowNodeData {
   repoReleases?: GitRepoRelease[];
 }
 
+export interface PlanPillar {
+  title: string;
+  desc: string;
+}
+
+export interface PlanRepoSummary {
+  name: string;
+  meta?: string;
+}
+
 export interface FeatureFlowState {
   featureId: string;
   title: string;
@@ -87,5 +97,7 @@ export interface FeatureFlowState {
   stage: 'codificacao' | 'revisao_agentica' | 'commit_push' | 'pronto_para_pr';
   prompt?: string;
   requirements?: string[];
+  pillars?: PlanPillar[];
+  repos?: PlanRepoSummary[];
   nodes: FlowNodeData[];
 }

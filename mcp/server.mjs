@@ -484,6 +484,7 @@ function handleToolCall(name, args = {}) {
         prompt: args.prompt || '',
         requirements: Array.isArray(args.requirements) ? args.requirements : undefined,
         pillars: Array.isArray(args.pillars) ? args.pillars : undefined,
+        repos: Array.isArray(args.repos) ? args.repos : undefined,
         nodes: normalizedNodes,
       };
       saveStateToDisk();

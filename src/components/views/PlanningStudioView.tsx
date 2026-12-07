@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -19,15 +19,6 @@ interface PlanningStudioViewProps {
   onLogFeedback?: (text: string, stepTitle?: string) => void;
 }
 
-const featureRequirements = [
-  'RF-01 · Gerar cobrança PIX assíncrona com QR Code copia-e-cola e expiração de 15 min',
-  'RF-02 · Garantir idempotência distribuída por header Idempotency-Key sem condição de corrida',
-  'RF-03 · Validar assinatura HMAC-SHA256 do webhook em tempo constante com fila assíncrona',
-  'RF-04 · Isolar gateway externo atrás de PaymentPort com mTLS, timeout 3s e circuit breaker',
-  'RF-05 · Atualizar checkout-web com modal QR Code + polling resiliente de confirmação',
-  'RF-06 · Sincronizar contrato OpenAPI v1 e alertas de observabilidade em infra-contracts',
-];
-
 function nowShort() {
   return new Date().toLocaleTimeString('pt-BR', {
     hour: '2-digit',
@@ -44,14 +35,32 @@ export function PlanningStudioView({
   const [activeTab, setActiveTab] = useState<'blueprint' | 'spec'>('blueprint');
   const [isRefining, setIsRefining] = useState(false);
   const [stepNotes, setStepNotes] = useState<Record<string, string[]>>({});
-  const [messages, setMessages] = useState<PlanFeedbackMessage[]>([
+  const [messages, setMessages] = useState<PlanFeedbackMessage[]>(() => [
     {
       id: 'init-1',
       author: 'planner',
-      text: `Analisei ${flow.specPath} e os 3 repositórios afetados (payments-api, checkout-web, infra-contracts). Dividi a implementação em ${flow.nodes.length} etapas em 4 fases com revisão agêntica e entrega multi-repo ao final. Clique em qualquer bloco para solicitar ajustes antes de iniciarmos.`,
-      timestamp: '20:10',
+      text: `Analisei ${flow.specPath} e estruturei o plano de "${flow.title}" em ${flow.nodes.length} etapas com revisão agêntica e commit/push ao final. Clique em qualquer bloco para inspecionar os arquivos previstos ou solicitar ajustes.`,
+      timestamp: nowShort(),
     },
   ]);
+
+  const requirements = useMemo(() => {
+    if (flow.requirements && flow.requirements.length > 0) return flow.requirements;
+    return flow.nodes
+      .filter((n) => n.layer !== 'review' && n.layer !== 'git' && n.summary)
+      .map((n, i) => `RF-0${i + 1} · ${n.title}: ${n.summary}`);
+  }, [flow.requirements, flow.nodes]);
+
+  const detectedRepos = useMemo(() => {
+    if (flow.repos && flow.repos.length > 0) {
+      return flow.repos.map((r) => r.name);
+    }
+    const gitNode = flow.nodes.find((n) => n.layer === 'git');
+    if (gitNode?.repoReleases && gitNode.repoReleases.length > 0) {
+      return gitNode.repoReleases.map((r) => `${r.org}/${r.repoName}`);
+    }
+    return [flow.featureId ? `repo (${flow.branch})` : 'repositório atual'];
+  }, [flow.repos, flow.nodes, flow.featureId, flow.branch]);
 
   const userFeedbackCount = messages.filter((m) => m.author === 'user').length;
 
@@ -83,8 +92,8 @@ export function PlanningStudioView({
       }
 
       const replyText = linkedStep
-        ? `Anotado na etapa "${linkedStep.title}"! Ajustei o plano técnico desse bloco para incorporar: "${clean}". O agente ${linkedStep.agent} receberá essa diretriz no contexto.`
-        : `Perfeito! Incorporei sua orientação no plano geral da feature ("${clean}") e atualizei os critérios da Revisão Agêntica.`;
+        ? `Ajuste registrado na etapa "${linkedStep.title}": "${clean}". O agente ${linkedStep.agent} receberá essa diretriz no contexto.`
+        : `Ajuste registrado no plano geral ("${clean}") e vinculado aos critérios da Revisão Agêntica.`;
 
       setMessages((prev) => [
         ...prev,
@@ -112,7 +121,7 @@ export function PlanningStudioView({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-mono uppercase tracking-wider text-indigo-500 font-semibold">
-                Planejamento da Atividade · Planner-AI
+                Planejamento da Atividade · {flow.runtime}
               </span>
               {isApproved ? (
                 <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500">
@@ -129,10 +138,11 @@ export function PlanningStudioView({
             <h2 className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 mt-0.5">
               {flow.featureId} · {flow.title}
             </h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-              Prompt inicial: &ldquo;Implementar checkout PIX assíncrono com idempotência
-              distribuída, webhook HMAC-SHA256 e entrega sincronizada nos 3 repositórios.&rdquo;
-            </p>
+            {flow.prompt && (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Prompt inicial: &ldquo;{flow.prompt}&rdquo;
+              </p>
+            )}
           </div>
         </div>
 
@@ -196,12 +206,12 @@ export function PlanningStudioView({
               </h3>
             </div>
             <span className="text-[11px] font-mono text-emerald-500">
-              6/6 requisitos mapeados
+              {requirements.length} requisito(s) mapeado(s)
             </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {featureRequirements.map((req) => (
+            {requirements.map((req) => (
               <div
                 key={req}
                 className="flex items-start gap-2.5 p-3 rounded-xl border border-zinc-200/70 dark:border-zinc-800/80 bg-zinc-50/70 dark:bg-zinc-950/50 text-xs text-zinc-700 dark:text-zinc-200"
@@ -217,17 +227,15 @@ export function PlanningStudioView({
               Repositórios Identificados
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {['multica/payments-api', 'multica/checkout-web', 'multica/infra-contracts'].map(
-                (repo) => (
-                  <div
-                    key={repo}
-                    className="px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 text-xs font-mono text-zinc-700 dark:text-zinc-200 flex items-center gap-2"
-                  >
-                    <FolderGit2 className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-                    <span className="truncate">{repo}</span>
-                  </div>
-                )
-              )}
+              {detectedRepos.map((repo) => (
+                <div
+                  key={repo}
+                  className="px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 text-xs font-mono text-zinc-700 dark:text-zinc-200 flex items-center gap-2"
+                >
+                  <FolderGit2 className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+                  <span className="truncate">{repo}</span>
+                </div>
+              ))}
             </div>
           </div>
         </div>

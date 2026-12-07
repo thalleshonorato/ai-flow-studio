@@ -41,6 +41,8 @@ export function normalizeFlowState(raw: Partial<FeatureFlowState>): FeatureFlowS
     stage: raw.stage || 'codificacao',
     ...(raw.prompt ? { prompt: raw.prompt } : {}),
     ...(Array.isArray(raw.requirements) ? { requirements: raw.requirements } : {}),
+    ...(Array.isArray(raw.pillars) ? { pillars: raw.pillars } : {}),
+    ...(Array.isArray(raw.repos) ? { repos: raw.repos } : {}),
     nodes,
   };
 }
