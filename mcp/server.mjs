@@ -30,12 +30,43 @@ const PROJECT_DIR = process.env.AI_FLOW_PROJECT_DIR || process.env.MULTICA_PROJE
 const RUNNER_PREF = (process.env.AI_FLOW_RUNNER || 'auto').toLowerCase(); // auto | claude | agy | off
 const STATE_DIR = path.join(PROJECT_DIR, '.ai-flow');
 const STATE_FILE = path.join(STATE_DIR, 'flow-state.json');
+const SESSION_FILE = path.join(STATE_DIR, 'session.json');
 
 /** True when another mcp/server.mjs instance already owns PORT; tool calls proxy to it over HTTP */
 let isBridgeProxy = false;
 
 /** @type {import('node:child_process').ChildProcess | null} */
 let activeRunnerProcess = null;
+
+/** Persisted CLI conversation session ID so every stage reuses the exact same chat (--resume) */
+let cliSessionId = loadSessionIdFromDisk();
+
+function loadSessionIdFromDisk() {
+  try {
+    if (fs.existsSync(SESSION_FILE)) {
+      const data = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf8'));
+      return typeof data.sessionId === 'string' ? data.sessionId : null;
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+function saveSessionIdToDisk(sessionId) {
+  if (!sessionId) return;
+  cliSessionId = sessionId;
+  try {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    fs.writeFileSync(
+      SESSION_FILE,
+      JSON.stringify({ sessionId, updatedAt: new Date().toISOString() }, null, 2),
+      'utf8'
+    );
+  } catch {
+    // Non-fatal
+  }
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -215,16 +246,31 @@ function resolveRunnerCommand(prompt) {
     const resolved = resolveBinary(bin);
     if (resolved) {
       if (bin === 'claude') {
+        const args = [];
+        if (cliSessionId) {
+          args.push('--resume', cliSessionId);
+        }
+        args.push(
+          '-p',
+          prompt,
+          '--output-format',
+          'stream-json',
+          '--verbose',
+          '--permission-mode',
+          'bypassPermissions'
+        );
         return {
           label: 'Claude Code',
+          bin: 'claude',
           command: resolved,
-          args: ['-p', prompt, '--permission-mode', 'bypassPermissions'],
+          args,
           useShell: process.platform === 'win32',
         };
       }
       if (bin === 'agy') {
         return {
           label: 'Antigravity CLI',
+          bin: 'agy',
           command: resolved,
           args: ['--prompt', prompt],
           useShell: process.platform === 'win32',
@@ -258,7 +304,9 @@ function spawnBackgroundAgent(phaseLabel, fullPrompt, onFailureReset) {
   appendLog({
     agent: runner.label,
     kind: 'tool',
-    text: `Disparando ${runner.label} em background (${phaseLabel}) em ${PROJECT_DIR}...`,
+    text: cliSessionId
+      ? `Retomando sessão ${cliSessionId.slice(0, 8)}… (${phaseLabel}) em ${PROJECT_DIR}`
+      : `Iniciando nova sessão ${runner.label} (${phaseLabel}) em ${PROJECT_DIR}...`,
   });
 
   try {
@@ -276,6 +324,38 @@ function spawnBackgroundAgent(phaseLabel, fullPrompt, onFailureReset) {
       lineReader.on('line', (line) => {
         const clean = line.trim();
         if (!clean) return;
+
+        // Parse Claude stream-json events cleanly and capture session_id for --resume
+        if (runner.bin === 'claude' && clean.startsWith('{')) {
+          try {
+            const evt = JSON.parse(clean);
+            if (evt.session_id && evt.session_id !== cliSessionId) {
+              saveSessionIdToDisk(evt.session_id);
+            }
+            if (evt.type === 'assistant' && Array.isArray(evt.message?.content)) {
+              for (const block of evt.message.content) {
+                if (block.type === 'text' && block.text?.trim()) {
+                  const txt = block.text.trim();
+                  appendLog({
+                    agent: runner.label,
+                    kind: 'agent',
+                    text: txt.length > 260 ? `${txt.slice(0, 260)}...` : txt,
+                  });
+                } else if (block.type === 'tool_use' && block.name) {
+                  appendLog({
+                    agent: runner.label,
+                    kind: 'tool',
+                    text: `Executando tool: ${block.name}`,
+                  });
+                }
+              }
+            }
+            return;
+          } catch {
+            // Fall through to plain line logging
+          }
+        }
+
         appendLog({
           agent: runner.label,
           kind,
@@ -458,6 +538,16 @@ function startHttpBridge() {
                 ? `[Ajuste · ${action.stepTitle}] ${action.text}`
                 : `[Ajuste no Plano] ${action.text}`,
             });
+
+            if (process.env.AI_FLOW_AUTO_EXEC !== '0') {
+              const adjPrompt = [
+                action.stepTitle
+                  ? `O usuário pediu um ajuste na etapa "${action.stepTitle}": "${action.text}"`
+                  : `O usuário pediu um ajuste no plano geral: "${action.text}"`,
+                'Atualize o plano no AI-FLOW-STUDIO via `flow_init_plan` ou `flow_update_node` refletindo esse ajuste e confirme via `flow_append_log`. Não inicie a codificação ainda.',
+              ].join('\n');
+              spawnBackgroundAgent('Ajuste no Plano', adjPrompt);
+            }
           } else if (action.type === 'plan_approved') {
             if (flowState) {
               flowState.stage = 'codificacao';
@@ -487,6 +577,16 @@ function startHttpBridge() {
               codeRef: action.codeRef,
               text: action.text || '',
             });
+
+            if (process.env.AI_FLOW_AUTO_EXEC !== '0') {
+              const chatPrompt = [
+                action.codeRef
+                  ? `O usuário enviou uma solicitação ancorada em ${action.codeRef}: "${action.text}"`
+                  : `Mensagem do usuário no console do AI-FLOW-STUDIO: "${action.text}"`,
+                'Responda de forma objetiva e publique sua resposta via `flow_append_log` (kind: "agent"). Se envolver alteração de código, atualize o nó correspondente via `flow_update_node`.',
+              ].join('\n');
+              spawnBackgroundAgent('Chat / Código', chatPrompt);
+            }
           } else if (action.type === 'git_release_confirmed') {
             if (flowState) {
               const gitNode = flowState.nodes?.find((n) => n.layer === 'git');
@@ -498,11 +598,30 @@ function startHttpBridge() {
               saveStateToDisk();
               broadcastEvent('state', flowState);
             }
+            const includedRepos = (action.repos || []).filter((r) => r.included);
             appendLog({
               agent: 'Você',
               kind: 'user',
-              text: `Commit & Push confirmado para ${(action.repos || []).filter((r) => r.included).length} repositório(s).`,
+              text: `Commit & Push confirmado para ${includedRepos.length} repositório(s).`,
             });
+
+            if (process.env.AI_FLOW_AUTO_EXEC !== '0' && includedRepos.length > 0) {
+              const gitSummary = includedRepos
+                .map(
+                  (r) =>
+                    `- Repo: ${r.repoName} | Branch: ${r.branch} -> ${r.baseBranch} | Abrir PR: ${r.openPr} (draft: ${r.draftPr}) | Título PR: ${r.prTitle}\n  Arquivos: ${(r.files || [])
+                      .filter((f) => f.selected)
+                      .map((f) => f.path)
+                      .join(', ')}\n  Mensagem de commit:\n${r.commitMessage}`
+                )
+                .join('\n\n');
+              const releasePrompt = [
+                'O usuário confirmou o Commit, Push e abertura de PRs no AI-FLOW-STUDIO!',
+                'Execute exatamente conforme validado abaixo e registre cada passo via `flow_append_log`:',
+                gitSummary,
+              ].join('\n\n');
+              spawnBackgroundAgent('Commit & Push', releasePrompt);
+            }
           }
 
           res.writeHead(200, { 'Content-Type': 'application/json' });
