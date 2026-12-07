@@ -425,6 +425,18 @@ export default function App() {
     return () => clearInterval(timer);
   }, [autoPlay, isAllDone, stepForward]);
 
+  if (viewMode === 'start') {
+    return (
+      <StartActivityView
+        specFiles={specFiles}
+        waitingForPlan={waitingForPlan}
+        isDark={isDark}
+        onToggleDark={() => setIsDark((d) => !d)}
+        onStartPlanning={handleStartPlanning}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors">
       {/* Sticky Minimal Topbar */}
@@ -612,27 +624,9 @@ export default function App() {
 
       </header>
 
-      {/* Main Content: Start Launchpad OR Planning Studio OR Macro Living Web OR Detailed Command Rail */}
+      {/* Main Content: Planning Studio OR Macro Living Web OR Detailed Command Rail */}
       <AnimatePresence mode="wait">
-        {viewMode === 'start' ? (
-          <motion.main
-            key="start-view"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
-            className="w-full"
-          >
-            <StartActivityView
-              bridgeMode={bridgeMode}
-              projectDir={projectDir}
-              specFiles={specFiles}
-              waitingForPlan={waitingForPlan}
-              onStartPlanning={handleStartPlanning}
-              onEnterDemo={() => setViewMode('planning')}
-            />
-          </motion.main>
-        ) : viewMode === 'planning' ? (
+        {viewMode === 'planning' ? (
           <motion.main
             key="planning-view"
             initial={{ opacity: 0, y: 8 }}
