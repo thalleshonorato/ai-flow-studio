@@ -73,7 +73,7 @@ export function useFlowBridge({
             } else {
               setHasRemoteFlow(false);
             }
-            if (Array.isArray(data.consoleEntries) && data.consoleEntries.length > 0) {
+            if (Array.isArray(data.consoleEntries)) {
               onRemoteConsoleSnapshot(data.consoleEntries);
             }
           } catch {

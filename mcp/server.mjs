@@ -178,6 +178,24 @@ function commandExists(cmd) {
   return res.status === 0;
 }
 
+function resolveBinary(bin) {
+  if (commandExists(bin)) return bin;
+  if (process.platform === 'win32') {
+    const home = process.env.USERPROFILE || '';
+    const appData = process.env.APPDATA || '';
+    const localAppData = process.env.LOCALAPPDATA || '';
+    const candidates = [
+      path.join(appData, 'npm', `${bin}.cmd`),
+      path.join(home, '.local', 'bin', `${bin}.exe`),
+      path.join(localAppData, 'Programs', 'antigravity', 'bin', `${bin}.cmd`),
+    ];
+    for (const c of candidates) {
+      if (c && fs.existsSync(c)) return c;
+    }
+  }
+  return null;
+}
+
 function resolveRunnerCommand(prompt) {
   if (RUNNER_PREF === 'off') return null;
 
@@ -194,11 +212,12 @@ function resolveRunnerCommand(prompt) {
         : ['claude', 'agy'];
 
   for (const bin of order) {
-    if (commandExists(bin)) {
+    const resolved = resolveBinary(bin);
+    if (resolved) {
       if (bin === 'claude') {
         return {
           label: 'Claude Code',
-          command: 'claude',
+          command: resolved,
           args: ['-p', prompt, '--permission-mode', 'bypassPermissions'],
           useShell: process.platform === 'win32',
         };
@@ -206,7 +225,7 @@ function resolveRunnerCommand(prompt) {
       if (bin === 'agy') {
         return {
           label: 'Antigravity CLI',
-          command: 'agy',
+          command: resolved,
           args: ['--prompt', prompt],
           useShell: process.platform === 'win32',
         };
