@@ -55,6 +55,12 @@ let consoleEntries = [];
 /** @type {any | null} */
 let flowState = loadStateFromDisk();
 
+/** @type {'idle' | 'planning' | 'ready'} */
+let planningStatus = flowState ? 'ready' : 'idle';
+
+/** @type {string | null} */
+let activePrompt = flowState?.prompt || null;
+
 function nowTime() {
   return new Date().toLocaleTimeString('pt-BR', {
     hour: '2-digit',
@@ -194,6 +200,8 @@ function startHttpBridge() {
           pendingActions: humanActionInbox.length,
           projectDir: PROJECT_DIR,
           specFiles: discoverSpecFiles(),
+          planningStatus,
+          activePrompt,
         })
       );
       return;
@@ -211,6 +219,8 @@ function startHttpBridge() {
           consoleEntries,
           projectDir: PROJECT_DIR,
           specFiles: discoverSpecFiles(),
+          planningStatus,
+          activePrompt,
         })}\n\n`
       );
       sseClients.add(res);
@@ -235,6 +245,9 @@ function startHttpBridge() {
 
           // Mirror human action into console stream for immediate UI feedback
           if (action.type === 'start_planning') {
+            planningStatus = 'planning';
+            activePrompt = action.prompt || '';
+            broadcastEvent('planning_status', { planningStatus, activePrompt });
             appendLog({
               agent: 'Você',
               kind: 'user',
@@ -487,7 +500,10 @@ function handleToolCall(name, args = {}) {
         repos: Array.isArray(args.repos) ? args.repos : undefined,
         nodes: normalizedNodes,
       };
+      planningStatus = 'ready';
+      activePrompt = flowState.prompt || activePrompt;
       saveStateToDisk();
+      broadcastEvent('planning_status', { planningStatus, activePrompt });
       broadcastEvent('state', flowState);
       appendLog({
         agent: 'Planner-AI',

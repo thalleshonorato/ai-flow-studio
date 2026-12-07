@@ -98,12 +98,16 @@ export default function App() {
     bridgeUrl,
     projectDir,
     specFiles,
+    remotePlanningStatus,
+    remoteActivePrompt,
     sendHumanAction,
   } = useFlowBridge({
     onRemoteState: handleRemoteState,
     onRemoteConsoleEntry: handleRemoteConsoleEntry,
     onRemoteConsoleSnapshot: handleRemoteConsoleSnapshot,
   });
+
+  const isWaitingForPlan = waitingForPlan || remotePlanningStatus === 'planning';
 
   const handleEnterDetail = useCallback((id: string) => {
     setSelectedId(id);
@@ -429,7 +433,8 @@ export default function App() {
     return (
       <StartActivityView
         specFiles={specFiles}
-        waitingForPlan={waitingForPlan}
+        initialPrompt={remoteActivePrompt}
+        waitingForPlan={isWaitingForPlan}
         bridgeMode={bridgeMode}
         consoleEntries={consoleEntries}
         isDark={isDark}

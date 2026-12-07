@@ -6,6 +6,7 @@ import type { BridgeMode } from '../../hooks/useFlowBridge';
 
 interface StartActivityViewProps {
   specFiles: string[];
+  initialPrompt?: string | null;
   waitingForPlan: boolean;
   bridgeMode: BridgeMode;
   consoleEntries: ConsoleEntry[];
@@ -25,6 +26,7 @@ function buildDefaultPrompt(specFiles: string[]): string {
 
 export function StartActivityView({
   specFiles,
+  initialPrompt,
   waitingForPlan,
   bridgeMode,
   consoleEntries,
@@ -34,7 +36,7 @@ export function StartActivityView({
 }: StartActivityViewProps) {
   const defaultPrompt = useMemo(() => buildDefaultPrompt(specFiles), [specFiles]);
   const [customPrompt, setCustomPrompt] = useState<string | null>(null);
-  const prompt = customPrompt ?? defaultPrompt;
+  const prompt = customPrompt ?? (initialPrompt || defaultPrompt);
 
   return (
     <div className="min-h-screen w-full flex flex-col items-center justify-center px-4 py-8 relative bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">

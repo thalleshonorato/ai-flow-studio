@@ -46,6 +46,8 @@ export function useFlowBridge({
   const [projectDir, setProjectDir] = useState<string | null>(null);
   const [specFiles, setSpecFiles] = useState<string[]>([]);
   const [hasRemoteFlow, setHasRemoteFlow] = useState<boolean>(false);
+  const [remotePlanningStatus, setRemotePlanningStatus] = useState<'idle' | 'planning' | 'ready'>('idle');
+  const [remoteActivePrompt, setRemoteActivePrompt] = useState<string | null>(null);
 
   useEffect(() => {
     let source: EventSource | null = null;
@@ -63,6 +65,8 @@ export function useFlowBridge({
             const data = JSON.parse((evt as MessageEvent).data);
             if (data.projectDir) setProjectDir(data.projectDir);
             if (Array.isArray(data.specFiles)) setSpecFiles(data.specFiles);
+            if (data.planningStatus) setRemotePlanningStatus(data.planningStatus);
+            if (typeof data.activePrompt === 'string') setRemoteActivePrompt(data.activePrompt);
             if (data.flow) {
               setHasRemoteFlow(true);
               onRemoteState(data.flow);
@@ -74,6 +78,17 @@ export function useFlowBridge({
             }
           } catch {
             // Ignore malformed snapshot
+          }
+        });
+
+        source.addEventListener('planning_status', (evt) => {
+          setMode('live');
+          try {
+            const data = JSON.parse((evt as MessageEvent).data);
+            if (data.planningStatus) setRemotePlanningStatus(data.planningStatus);
+            if (typeof data.activePrompt === 'string') setRemoteActivePrompt(data.activePrompt);
+          } catch {
+            // Ignore malformed planning_status
           }
         });
 
@@ -143,6 +158,8 @@ export function useFlowBridge({
     projectDir,
     specFiles,
     hasRemoteFlow,
+    remotePlanningStatus,
+    remoteActivePrompt,
     sendHumanAction,
   };
 }
