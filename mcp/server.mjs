@@ -63,6 +63,50 @@ function nowTime() {
   });
 }
 
+function discoverSpecFiles() {
+  const candidates = [];
+  const specsDir = path.join(PROJECT_DIR, 'specs');
+  try {
+    if (fs.existsSync(specsDir) && fs.statSync(specsDir).isDirectory()) {
+      for (const name of fs.readdirSync(specsDir)) {
+        if (name.endsWith('.md')) candidates.push(`specs/${name}`);
+      }
+    }
+  } catch {
+    // Ignore read errors
+  }
+  return candidates;
+}
+
+function normalizeNode(raw, index) {
+  const fileChanges = Array.isArray(raw.fileChanges) ? raw.fileChanges : [];
+  const files = Array.isArray(raw.files)
+    ? raw.files
+    : fileChanges.map((f) => f.path).filter(Boolean);
+  return {
+    id: raw.id || `step-${index + 1}`,
+    stepNumber: raw.stepNumber || String(index + 1).padStart(2, '0'),
+    title: raw.title || `Etapa ${index + 1}`,
+    layer: raw.layer || 'domain',
+    status: raw.status || 'pending',
+    dependsOn: Array.isArray(raw.dependsOn) ? raw.dependsOn : [],
+    position: raw.position || { x: 100 + index * 240, y: 200 },
+    approach: Array.isArray(raw.approach) ? raw.approach : [],
+    summary: raw.summary || '',
+    files,
+    fileChanges,
+    diff: raw.diff || { add: 0, del: 0 },
+    tests: raw.tests || { passed: 0, total: 0 },
+    language: raw.language || 'ts',
+    snippet: raw.snippet || '',
+    duration: raw.duration || '—',
+    agent: raw.agent || 'Coder-AI',
+    ...(raw.reviewChecks ? { reviewChecks: raw.reviewChecks } : {}),
+    ...(raw.reviewScore !== undefined ? { reviewScore: raw.reviewScore } : {}),
+    ...(raw.repoReleases ? { repoReleases: raw.repoReleases } : {}),
+  };
+}
+
 function loadStateFromDisk() {
   try {
     if (fs.existsSync(STATE_FILE)) {
@@ -149,6 +193,7 @@ function startHttpBridge() {
           consoleEntries,
           pendingActions: humanActionInbox.length,
           projectDir: PROJECT_DIR,
+          specFiles: discoverSpecFiles(),
         })
       );
       return;
@@ -165,6 +210,7 @@ function startHttpBridge() {
           flow: flowState,
           consoleEntries,
           projectDir: PROJECT_DIR,
+          specFiles: discoverSpecFiles(),
         })}\n\n`
       );
       sseClients.add(res);
@@ -188,7 +234,13 @@ function startHttpBridge() {
           humanActionInbox.push(record);
 
           // Mirror human action into console stream for immediate UI feedback
-          if (action.type === 'plan_adjustment') {
+          if (action.type === 'start_planning') {
+            appendLog({
+              agent: 'Você',
+              kind: 'user',
+              text: `[Iniciar Planejamento] ${action.prompt || ''}`,
+            });
+          } else if (action.type === 'plan_adjustment') {
             appendLog({
               agent: 'Você',
               kind: 'user',
@@ -419,14 +471,20 @@ const TOOLS = [
 function handleToolCall(name, args = {}) {
   switch (name) {
     case 'flow_init_plan': {
+      const normalizedNodes = Array.isArray(args.nodes)
+        ? args.nodes.map((n, i) => normalizeNode(n, i))
+        : [];
       flowState = {
         featureId: args.featureId || 'FEAT-001',
         title: args.title || 'Nova Atividade',
-        specPath: args.specPath || 'specs/feature.md',
+        specPath: args.specPath || discoverSpecFiles()[0] || 'specs/feature.md',
         branch: args.branch || 'feat/new-activity',
         runtime: args.runtime || 'MCP Agent',
         stage: args.stage || 'codificacao',
-        nodes: Array.isArray(args.nodes) ? args.nodes : [],
+        prompt: args.prompt || '',
+        requirements: Array.isArray(args.requirements) ? args.requirements : undefined,
+        pillars: Array.isArray(args.pillars) ? args.pillars : undefined,
+        nodes: normalizedNodes,
       };
       saveStateToDisk();
       broadcastEvent('state', flowState);

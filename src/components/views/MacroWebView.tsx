@@ -86,6 +86,50 @@ const layerLabel: Record<NodeLayer, string> = {
   git: 'Entrega Git',
 };
 
+function computeNodePositions(nodes: FlowNodeData[]): Record<string, Point> {
+  const allCurated = nodes.length > 0 && nodes.every((n) => Boolean(NODE_POSITIONS[n.id]));
+  if (allCurated) return NODE_POSITIONS;
+
+  const positions: Record<string, Point> = { context: { x: 140, y: 380 } };
+  const depthMap = new Map<string, number>();
+
+  const getDepth = (id: string, visiting = new Set<string>()): number => {
+    if (depthMap.has(id)) return depthMap.get(id)!;
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    const node = nodes.find((n) => n.id === id);
+    if (!node || !node.dependsOn || node.dependsOn.length === 0) {
+      depthMap.set(id, 0);
+      return 0;
+    }
+    const maxParent = Math.max(...node.dependsOn.map((dep) => getDepth(dep, visiting)));
+    const d = maxParent + 1;
+    depthMap.set(id, d);
+    return d;
+  };
+
+  nodes.forEach((n) => getDepth(n.id));
+
+  const cols = new Map<number, FlowNodeData[]>();
+  nodes.forEach((n) => {
+    const col = depthMap.get(n.id) ?? 0;
+    cols.set(col, [...(cols.get(col) || []), n]);
+  });
+
+  const sortedCols = [...cols.keys()].sort((a, b) => a - b);
+  sortedCols.forEach((col, colIdx) => {
+    const colNodes = cols.get(col) || [];
+    const x = 405 + colIdx * 285;
+    const spacing = colNodes.length > 1 ? 260 : 0;
+    const startY = 380 - ((colNodes.length - 1) * spacing) / 2;
+    colNodes.forEach((n, rowIdx) => {
+      positions[n.id] = { x, y: startY + rowIdx * spacing };
+    });
+  });
+
+  return positions;
+}
+
 function getBezierPath(from: Point, to: Point): string {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
@@ -228,6 +272,8 @@ export function MacroWebView({
     });
   };
 
+  const nodePositions = useMemo(() => computeNodePositions(flow.nodes), [flow.nodes]);
+
   // Build all web edges: context -> root nodes, and dependsOn -> target
   const webEdges = useMemo(() => {
     const edges: {
@@ -242,11 +288,11 @@ export function MacroWebView({
     }[] = [];
 
     flow.nodes.forEach((node) => {
-      const targetPos = NODE_POSITIONS[node.id] || node.position;
+      const targetPos = nodePositions[node.id] || node.position;
       const sources = node.dependsOn.length === 0 ? ['context'] : node.dependsOn;
 
       sources.forEach((srcId) => {
-        const srcPos = NODE_POSITIONS[srcId];
+        const srcPos = nodePositions[srcId];
         if (!srcPos) return;
         const srcNode = flow.nodes.find((n) => n.id === srcId);
         const srcDone = srcId === 'context' || srcNode?.status === 'done';
@@ -272,7 +318,7 @@ export function MacroWebView({
     });
 
     return edges;
-  }, [flow.nodes]);
+  }, [flow.nodes, nodePositions]);
 
   const handleNodeClick = (id: string) => {
     onSelect(id);
@@ -388,7 +434,7 @@ export function MacroWebView({
           {/* Gossamer Satellite Threads for Materialized Nodes */}
           {flow.nodes.map((node) => {
             if (node.status === 'pending') return null;
-            const origin = NODE_POSITIONS[node.id] || node.position;
+            const origin = nodePositions[node.id] || node.position;
             const angles = SATELLITE_ANGLES[node.id] || [-110, -70, -30];
             const isActive = node.status === 'in_progress';
             const isReview = node.layer === 'review';
@@ -556,7 +602,7 @@ export function MacroWebView({
         {/* Flow Nodes + Organic Topic Satellites */}
         <AnimatePresence>
           {flow.nodes.map((node) => {
-            const pos = NODE_POSITIONS[node.id] || node.position;
+            const pos = nodePositions[node.id] || node.position;
             const isDone = node.status === 'done';
             const isActive = node.status === 'in_progress';
             const isPending = node.status === 'pending';

@@ -20,12 +20,14 @@ import type { FeatureFlowState, GitRepoRelease } from './types/flow';
 import { CommandRailView } from './components/views/CommandRailView';
 import { MacroWebView } from './components/views/MacroWebView';
 import { PlanningStudioView } from './components/views/PlanningStudioView';
+import { StartActivityView } from './components/views/StartActivityView';
 import { AgentConsole, type ConsoleEntry } from './components/shared/AgentConsole';
 import { McpConnectModal } from './components/shared/McpConnectModal';
 import type { CodeAskPayload } from './components/shared/CodeExplorerIDE';
 import { useFlowBridge } from './hooks/useFlowBridge';
+import { normalizeFlowState } from './utils/normalizeFlow';
 
-type ViewMode = 'planning' | 'macro' | 'detail';
+type ViewMode = 'start' | 'planning' | 'macro' | 'detail';
 
 function nowTime() {
   return new Date().toLocaleTimeString('pt-BR', {
@@ -62,8 +64,9 @@ const initialConsoleEntries: ConsoleEntry[] = [
 export default function App() {
   const [flow, setFlow] = useState<FeatureFlowState>(() => structuredClone(initialFlowState));
   const [selectedId, setSelectedId] = useState<string>('idempotency');
-  const [viewMode, setViewMode] = useState<ViewMode>('planning');
+  const [viewMode, setViewMode] = useState<ViewMode>('start');
   const [isPlanApproved, setIsPlanApproved] = useState<boolean>(false);
+  const [waitingForPlan, setWaitingForPlan] = useState<boolean>(false);
   const [isDark, setIsDark] = useState<boolean>(true);
   const [autoPlay, setAutoPlay] = useState<boolean>(false);
   const [mcpModalOpen, setMcpModalOpen] = useState<boolean>(false);
@@ -71,8 +74,12 @@ export default function App() {
   const [consoleOpenSignal, setConsoleOpenSignal] = useState<number>(0);
 
   const handleRemoteState = useCallback((remoteFlow: FeatureFlowState) => {
-    setFlow(remoteFlow);
-    const active = remoteFlow.nodes.find((n) => n.status === 'in_progress');
+    const normalized = normalizeFlowState(remoteFlow);
+    setFlow(normalized);
+    setWaitingForPlan(false);
+    setViewMode((prev) => (prev === 'start' ? 'planning' : prev));
+    const active =
+      normalized.nodes.find((n) => n.status === 'in_progress') || normalized.nodes[0];
     if (active) setSelectedId(active.id);
   }, []);
 
@@ -90,6 +97,7 @@ export default function App() {
     mode: bridgeMode,
     bridgeUrl,
     projectDir,
+    specFiles,
     sendHumanAction,
   } = useFlowBridge({
     onRemoteState: handleRemoteState,
@@ -109,10 +117,24 @@ export default function App() {
     document.documentElement.classList.toggle('dark', isDark);
   }, [isDark]);
 
-  const isAllDone = flow.nodes.every((n) => n.status === 'done');
+  const isAllDone = flow.nodes.length > 0 && flow.nodes.every((n) => n.status === 'done');
   const activeNode =
     flow.nodes.find((n) => n.status === 'in_progress') ||
-    flow.nodes[flow.nodes.length - 1];
+    flow.nodes[flow.nodes.length - 1] ||
+    null;
+
+  const handleStartPlanning = useCallback(
+    async (prompt: string) => {
+      if (bridgeMode === 'live') {
+        setWaitingForPlan(true);
+        await sendHumanAction({ type: 'start_planning', prompt, specFiles });
+      } else {
+        setFlow((prev) => ({ ...prev, prompt }));
+        setViewMode('planning');
+      }
+    },
+    [bridgeMode, sendHumanAction, specFiles]
+  );
 
   const appendConsole = useCallback(
     (entry: Omit<ConsoleEntry, 'id' | 'timestamp'>) => {
@@ -324,18 +346,21 @@ export default function App() {
 
       setTimeout(() => {
         const lower = message.toLowerCase();
-        let reply = `Recebido! Ajustando "${targetNode.title}" em ${targetNode.files[0]} mantendo a abordagem ${targetNode.approach.join(' + ')}.`;
+        const nodeTitle = targetNode?.title || 'Planejamento';
+        const firstFile = targetNode?.files[0] || flow.specPath;
+        const approachText = targetNode?.approach.join(' + ') || 'padrão do projeto';
+        let reply = `Recebido! Ajustando "${nodeTitle}" em ${firstFile} mantendo a abordagem ${approachText}.`;
 
         if (lower.includes('abordagem') || lower.includes('expli')) {
-          reply = `Em "${targetNode.title}", escolhi ${targetNode.approach.join(', ')}: ${targetNode.summary}`;
+          reply = `Em "${nodeTitle}", escolhi ${approachText}: ${targetNode?.summary || ''}`;
         } else if (lower.includes('teste') || lower.includes('timeout')) {
-          reply = `Perfeito — adicionei cenário extra de timeout/edge-case na suíte de "${targetNode.title}" antes de seguir para o próximo bloco.`;
+          reply = `Perfeito — adicionei cenário extra de timeout/edge-case na suíte de "${nodeTitle}" antes de seguir para o próximo bloco.`;
         } else if (lower.includes('simplicidade') || lower.includes('diff')) {
-          reply = `Combinado! Vou manter o diff enxuto em ${targetNode.files[0]} sem abstrações extras.`;
+          reply = `Combinado! Vou manter o diff enxuto em ${firstFile} sem abstrações extras.`;
         }
 
         appendConsole({
-          agent: targetNode.agent,
+          agent: targetNode?.agent || 'Planner-AI',
           kind: 'agent',
           text: reply,
         });
@@ -381,13 +406,13 @@ export default function App() {
             : `Entendido! Aplicando ajuste em ${shortFile} (${lineLabel}) conforme "${payload.customInstruction}". Vou reexecutar os testes unitários desse módulo logo após o patch.`;
 
         appendConsole({
-          agent: activeNode.agent,
+          agent: activeNode?.agent || 'Coder-AI',
           kind: 'agent',
           text: response,
         });
       }, 450);
     },
-    [activeNode.agent, appendConsole, bridgeMode, sendHumanAction]
+    [activeNode?.agent, appendConsole, bridgeMode, sendHumanAction]
   );
 
   useEffect(() => {
@@ -407,9 +432,13 @@ export default function App() {
         <div className="w-full px-4 h-14 flex items-center justify-between gap-4">
           {/* Left: Brand & Feature */}
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 flex items-center justify-center font-bold text-xs shrink-0" title="AI-FLOW-STUDIO">
+            <button
+              onClick={() => setViewMode('start')}
+              className="w-8 h-8 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 flex items-center justify-center font-bold text-xs shrink-0 cursor-pointer hover:opacity-85 transition-opacity"
+              title="AI-FLOW-STUDIO — Tela Inicial"
+            >
               AI
-            </div>
+            </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="text-sm font-semibold tracking-tight truncate">
@@ -583,9 +612,27 @@ export default function App() {
 
       </header>
 
-      {/* Main Content: Planning Studio OR Full-Screen Macro Living Web OR Detailed Command Rail */}
+      {/* Main Content: Start Launchpad OR Planning Studio OR Macro Living Web OR Detailed Command Rail */}
       <AnimatePresence mode="wait">
-        {viewMode === 'planning' ? (
+        {viewMode === 'start' ? (
+          <motion.main
+            key="start-view"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            className="w-full"
+          >
+            <StartActivityView
+              bridgeMode={bridgeMode}
+              projectDir={projectDir}
+              specFiles={specFiles}
+              waitingForPlan={waitingForPlan}
+              onStartPlanning={handleStartPlanning}
+              onEnterDemo={() => setViewMode('planning')}
+            />
+          </motion.main>
+        ) : viewMode === 'planning' ? (
           <motion.main
             key="planning-view"
             initial={{ opacity: 0, y: 8 }}
@@ -651,8 +698,8 @@ export default function App() {
 
       {/* Docked Live Agent Console */}
       <AgentConsole
-        activeAgent={activeNode.agent}
-        activeNodeTitle={activeNode.title}
+        activeAgent={activeNode?.agent || 'Planner-AI'}
+        activeNodeTitle={activeNode?.title || 'Aguardando plano'}
         isReviewStage={flow.stage === 'revisao_agentica'}
         isAllDone={isAllDone}
         entries={consoleEntries}

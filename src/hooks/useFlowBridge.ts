@@ -5,6 +5,7 @@ import type { ConsoleEntry } from '../components/shared/AgentConsole';
 export type BridgeMode = 'demo' | 'live';
 
 export type HumanBridgeAction =
+  | { type: 'start_planning'; prompt: string; specFiles: string[] }
   | { type: 'plan_adjustment'; text: string; stepTitle?: string }
   | { type: 'plan_approved'; adjustmentsCount: number }
   | { type: 'code_question'; text: string; codeRef: string; action: 'explain' | 'fix' }
@@ -43,6 +44,8 @@ export function useFlowBridge({
 }: UseFlowBridgeOptions) {
   const [mode, setMode] = useState<BridgeMode>('demo');
   const [projectDir, setProjectDir] = useState<string | null>(null);
+  const [specFiles, setSpecFiles] = useState<string[]>([]);
+  const [hasRemoteFlow, setHasRemoteFlow] = useState<boolean>(false);
 
   useEffect(() => {
     let source: EventSource | null = null;
@@ -59,7 +62,13 @@ export function useFlowBridge({
           try {
             const data = JSON.parse((evt as MessageEvent).data);
             if (data.projectDir) setProjectDir(data.projectDir);
-            if (data.flow) onRemoteState(data.flow);
+            if (Array.isArray(data.specFiles)) setSpecFiles(data.specFiles);
+            if (data.flow) {
+              setHasRemoteFlow(true);
+              onRemoteState(data.flow);
+            } else {
+              setHasRemoteFlow(false);
+            }
             if (Array.isArray(data.consoleEntries) && data.consoleEntries.length > 0) {
               onRemoteConsoleSnapshot(data.consoleEntries);
             }
@@ -72,6 +81,7 @@ export function useFlowBridge({
           setMode('live');
           try {
             const nextFlow = JSON.parse((evt as MessageEvent).data) as FeatureFlowState;
+            setHasRemoteFlow(true);
             onRemoteState(nextFlow);
           } catch {
             // Ignore malformed state
@@ -131,6 +141,8 @@ export function useFlowBridge({
     mode,
     bridgeUrl,
     projectDir,
+    specFiles,
+    hasRemoteFlow,
     sendHumanAction,
   };
 }

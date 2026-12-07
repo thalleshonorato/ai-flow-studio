@@ -157,6 +157,25 @@ export function VisualPlanningV2({
   const userFeedbackCount = messages.filter((m) => m.author === 'user').length;
   const latestPlannerMsg = [...messages].reverse().find((m) => m.author === 'planner');
 
+  // Build phases dynamically so ANY project's nodes render cleanly (while preserving curated order for FEAT-142)
+  const resolvedPhases = (() => {
+    const knownIds = new Set(PHASES.flatMap((p) => p.nodeIds));
+    const isDemoFlow = flow.nodes.length > 0 && flow.nodes.every((n) => knownIds.has(n.id));
+    if (isDemoFlow) return PHASES;
+
+    const p1 = flow.nodes.filter((n) => n.layer === 'db' || n.layer === 'adapter').map((n) => n.id);
+    const p2 = flow.nodes.filter((n) => n.layer === 'domain').map((n) => n.id);
+    const p3 = flow.nodes.filter((n) => n.layer === 'api' || n.layer === 'test').map((n) => n.id);
+    const p4 = flow.nodes.filter((n) => n.layer === 'review' || n.layer === 'git').map((n) => n.id);
+
+    return [
+      { ...PHASES[0], nodeIds: p1 },
+      { ...PHASES[1], nodeIds: p2 },
+      { ...PHASES[2], nodeIds: p3 },
+      { ...PHASES[3], nodeIds: p4 },
+    ].filter((p) => p.nodeIds.length > 0);
+  })();
+
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || isRefining) return;
@@ -308,7 +327,7 @@ export function VisualPlanningV2({
         </div>
 
         <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-          {PHASES.map((phase, phaseIdx) => (
+          {resolvedPhases.map((phase, phaseIdx) => (
             <div key={phase.id} className="relative flex flex-col gap-2.5">
               {/* Phase Column Header */}
               <div
@@ -411,7 +430,7 @@ export function VisualPlanningV2({
               </div>
 
               {/* Subtle connector arrow to next phase column on xl */}
-              {phaseIdx < PHASES.length - 1 && (
+              {phaseIdx < resolvedPhases.length - 1 && (
                 <div className="hidden xl:flex pointer-events-none absolute -right-3 top-1/2 -translate-y-1/2 z-20 w-5 h-5 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 items-center justify-center text-zinc-400">
                   <ArrowRight className="w-3 h-3" />
                 </div>

@@ -85,5 +85,7 @@ export interface FeatureFlowState {
   branch: string;
   runtime: string;
   stage: 'codificacao' | 'revisao_agentica' | 'commit_push' | 'pronto_para_pr';
+  prompt?: string;
+  requirements?: string[];
   nodes: FlowNodeData[];
 }
